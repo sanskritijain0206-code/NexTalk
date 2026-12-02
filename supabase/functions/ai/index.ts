@@ -47,23 +47,33 @@ class AIError extends Error {
 }
 
 async function call(model: string, messages: ChatMessage[], json: boolean) {
-  const res = await fetch(`${BASE}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${KEY}` },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: 0.3,
-      ...(json ? { response_format: { type: "json_object" } } : {}),
-    }),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    return { ok: false as const, status: res.status, text };
+  const started = Date.now();
+  try {
+    const res = await fetch(`${BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${KEY}` },
+      signal: AbortSignal.timeout(25_000),
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.3,
+        // Gemini "thinking" models are much faster with minimal reasoning, which is plenty for chat summaries.
+        ...(BASE.includes("googleapis.com") ? { reasoning_effort: "low" } : {}),
+        ...(json ? { response_format: { type: "json_object" } } : {}),
+      }),
+    });
+    console.log(`[ai] ${model} → ${res.status} in ${Date.now() - started}ms`);
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      return { ok: false as const, status: res.status, text };
+    }
+    const data = await res.json();
+    const content: string = data?.choices?.[0]?.message?.content ?? "";
+    return { ok: true as const, content };
+  } catch (e) {
+    console.log(`[ai] ${model} → timeout/network error after ${Date.now() - started}ms: ${e}`);
+    return { ok: false as const, status: 504, text: String(e) };
   }
-  const data = await res.json();
-  const content: string = data?.choices?.[0]?.message?.content ?? "";
-  return { ok: true as const, content };
 }
 
 /** Runs a chat completion, trying fallback models if the first isn't available. */
@@ -71,8 +81,10 @@ async function complete(messages: ChatMessage[], json = false): Promise<string> 
   if (!aiConfigured) throw new AIError("AI isn't set up yet: add an AI_API_KEY in your hosting settings.", 503);
   let last = "";
   let busy = false;
+  const deadline = Date.now() + 70_000;
   for (const model of MODELS) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > deadline) break;
       let r = await call(model, messages, json);
       if (!r.ok && json && r.status === 400 && /response_format|json/i.test(r.text)) r = await call(model, messages, false);
       if (r.ok) return r.content;

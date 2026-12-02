@@ -23,13 +23,18 @@ export type AskResult = {
 
 /** Calls the NexTalk AI edge function with the signed-in user's session. */
 export async function ai<T>(action: string, payload: Record<string, unknown>): Promise<T> {
-  const { data, error } = await supabase().functions.invoke("ai", { body: { action, ...payload } });
+  const { data, error } = await supabase().functions.invoke("ai", {
+    body: { action, ...payload },
+    signal: AbortSignal.timeout(90_000),
+  });
   if (error) {
     let message = "The AI request failed.";
     const ctx = (error as { context?: Response }).context;
     if (ctx && typeof ctx.json === "function") {
       const body = await ctx.json().catch(() => null);
       if (body?.error) message = body.error;
+    } else if (/abort|timeout/i.test(String(error.message ?? error.name))) {
+      message = "The AI took too long to answer. Please try again.";
     } else if (error.message?.includes("Failed to send")) {
       message = "Couldn't reach NexTalk AI. Check your connection and try again.";
     }
