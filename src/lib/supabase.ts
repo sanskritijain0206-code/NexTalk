@@ -1,11 +1,10 @@
 "use client";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./config";
 
-// The publishable (anon) key is meant to be public: it only works within the
-// Row Level Security rules in supabase/schema.sql. Env vars override these.
-const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://bcyxtqfuogpnhadkisyq.supabase.co";
-const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_p8IxYjUxgVjJ7rfbeUcUXA__a2Fsvf1";
+const url = SUPABASE_URL;
+const key = SUPABASE_ANON_KEY;
 
 export const isConfigured = Boolean(url && key);
 

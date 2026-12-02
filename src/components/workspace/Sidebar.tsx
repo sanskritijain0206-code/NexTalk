@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { MyChannel, Profile } from "@/lib/types";
 import Avatar from "./Avatar";
+import { Sparkle } from "./AIPanels";
 import type { ModalName } from "./Workspace";
 
 type Props = {
@@ -46,6 +47,18 @@ export default function Sidebar({ me, profiles, channels, activeId, online, open
             title="Search messages (Ctrl/⌘ + K)"
           >
             <SearchIcon /> Search
+          </button>
+        </div>
+
+        <div className="px-3 pt-3">
+          <button
+            onClick={() => onModal("ask")}
+            title="Ask NexTalk AI about your team's conversations (Ctrl/⌘ + J)"
+            className="group flex w-full items-center gap-2 rounded-xl border border-blush-300/30 bg-gradient-to-r from-blush-300/15 to-blush-600/10 px-3 py-2.5 text-left text-sm text-blush-50 transition hover:border-blush-300/60"
+          >
+            <span className="text-blush-300 transition group-hover:rotate-12"><Sparkle size={15} /></span>
+            <span className="flex-1 font-medium">Ask NexTalk AI</span>
+            <kbd className="rounded border border-ink-600 px-1.5 text-[10px] text-muted">⌘J</kbd>
           </button>
         </div>
 

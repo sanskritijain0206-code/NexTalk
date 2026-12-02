@@ -6,7 +6,9 @@ import { supabase } from "@/lib/supabase";
 import { dayLabel, sameDay } from "@/lib/format";
 import type { Attachment, Channel, Message, Profile, Reaction } from "@/lib/types";
 import Avatar from "./Avatar";
-import Composer from "./Composer";
+import Composer, { type ComposerApi } from "./Composer";
+import { CatchUpPanel, SmartReplies, Sparkle, TaskDialog } from "./AIPanels";
+import type { TaskDraft } from "@/lib/ai";
 import MessageItem from "./MessageItem";
 import TasksPanel from "./TasksPanel";
 import DetailsPanel from "./DetailsPanel";
@@ -32,7 +34,7 @@ type Props = {
   onShowHuddle: () => void;
 };
 
-type Panel = "thread" | "tasks" | "details" | null;
+type Panel = "thread" | "tasks" | "details" | "ai" | null;
 
 export default function ChannelView(props: Props) {
   const { channel, me, profiles, online, isMember, dmUserId, onJoin, onLeave, onMarkRead, onOpenDM, onMenu, huddle, onShowHuddle } = props;
@@ -49,6 +51,14 @@ export default function ChannelView(props: Props) {
   const [newBelow, setNewBelow] = useState(false);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
+  // AI
+  const [since] = useState(() => ("last_read_at" in channel ? (channel as { last_read_at: string }).last_read_at : new Date(0).toISOString()));
+  const [aiThread, setAiThread] = useState<string | null>(null);
+  const [taskSource, setTaskSource] = useState<{ messageId?: string; draft?: TaskDraft } | null>(null);
+  const [replyFor, setReplyFor] = useState<{ id: string; author: string; inThread: boolean } | null>(null);
+  const [toast, setToast] = useState("");
+  const composerApi = useRef<ComposerApi>(null);
+  const threadComposerApi = useRef<ComposerApi>(null);
 
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -316,6 +326,22 @@ export default function ChannelView(props: Props) {
     if (first && isMember) await send("📞 Started a huddle. Click **Join** at the top of the channel to hop in.", null).catch(() => {});
   }
 
+  function showToast(t: string) {
+    setToast(t);
+    setTimeout(() => setToast(""), 3500);
+  }
+
+  function openCatchUp(threadId: string | null = null) {
+    setAiThread(threadId);
+    setPanel("ai");
+  }
+
+  function suggestReplies(id: string) {
+    const m = messages.find((x) => x.id === id) ?? replies.find((x) => x.id === id);
+    if (!m) return;
+    setReplyFor({ id, author: profiles[m.user_id]?.full_name.split(" ")[0] ?? "them", inThread: Boolean(m.parent_id) });
+  }
+
   function openThread(id: string) {
     setThreadId(id);
     setPanel("thread");
@@ -350,7 +376,13 @@ export default function ChannelView(props: Props) {
     onReact: toggleReaction,
     onEdit: editMessage,
     onDelete: deleteMessage,
+    onSuggestReplies: isMember ? suggestReplies : undefined,
+    onMakeTask: isMember && !channel.is_dm ? (id: string) => setTaskSource({ messageId: id }) : undefined,
   };
+
+  const newSince = messages.filter((m) => m.created_at > since && m.user_id !== me.id).length;
+  const lastTop = messages[messages.length - 1];
+  const canSuggest = isMember && lastTop && lastTop.user_id !== me.id && Boolean(lastTop.content);
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -380,6 +412,15 @@ export default function ChannelView(props: Props) {
             </p>
           </div>
           <div className="flex items-center gap-1">
+            <button
+              onClick={() => (panel === "ai" && !aiThread ? setPanel(null) : openCatchUp(null))}
+              title="Summarise this conversation with AI"
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
+                panel === "ai" && !aiThread ? "bg-blush-300 text-ink-950" : "bg-blush-300/10 text-blush-100 hover:bg-blush-300/20"
+              }`}
+            >
+              <Sparkle /> <span className="hidden lg:inline">Catch me up</span>
+            </button>
             <HeaderButton
               onClick={() => void startHuddle()}
               title={inThisHuddle ? "Open huddle" : huddleCount ? "Join the huddle" : "Start a video huddle"}
@@ -399,6 +440,16 @@ export default function ChannelView(props: Props) {
           </div>
         </header>
         {watchingHuddle && <HuddleBanner engine={huddle} profiles={profiles} onJoin={() => void startHuddle()} />}
+        {newSince >= 3 && panel !== "ai" && (
+          <button
+            onClick={() => openCatchUp(null)}
+            className="flex animate-pop items-center gap-2 border-b border-blush-300/20 bg-blush-300/10 px-4 py-2 text-left text-sm text-blush-50 hover:bg-blush-300/15"
+          >
+            <span className="text-blush-300"><Sparkle /></span>
+            You have <span className="font-semibold text-white">{newSince} new messages</span> here. Catch me up in one click
+            <span className="ml-auto text-xs font-semibold text-blush-200">Summarise →</span>
+          </button>
+        )}
 
         {/* Messages */}
         <div ref={scroller} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-y-auto">
@@ -479,8 +530,28 @@ export default function ChannelView(props: Props) {
               <button onClick={() => setError("")} className="ml-3 text-red-200">✕</button>
             </p>
           )}
+          {isMember && replyFor && !replyFor.inThread && (
+            <SmartReplies
+              key={replyFor.id}
+              messageId={replyFor.id}
+              author={replyFor.author}
+              onPick={(t) => {
+                composerApi.current?.setText(t);
+                setReplyFor(null);
+              }}
+              onClose={() => setReplyFor(null)}
+            />
+          )}
+          {isMember && !replyFor && canSuggest && (
+            <button
+              onClick={() => suggestReplies(lastTop.id)}
+              className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-blush-300/30 px-3 py-1 text-xs text-blush-200 hover:bg-blush-300/10"
+            >
+              <Sparkle size={12} /> Suggest replies to {profiles[lastTop.user_id]?.full_name.split(" ")[0] ?? "them"}
+            </button>
+          )}
           {isMember ? (
-            <Composer me={me} profiles={profiles} placeholder={placeholder} onSend={(c, a) => send(c, a)} onTyping={sendTyping} />
+            <Composer apiRef={composerApi} me={me} profiles={profiles} placeholder={placeholder} onSend={(c, a) => send(c, a)} onTyping={sendTyping} />
           ) : (
             <div className="flex flex-col items-center gap-3 rounded-xl border border-ink-600 bg-ink-900 px-4 py-5 text-center sm:flex-row sm:justify-between sm:text-left">
               <p className="text-sm text-mist">
@@ -513,6 +584,14 @@ export default function ChannelView(props: Props) {
           {panel === "thread" && threadRoot && (
             <>
               <PanelHeader title="Thread" subtitle={channel.is_dm ? title : `#${channel.name}`} onClose={() => setPanel(null)} />
+              {(repliesByParent[threadRoot.id] ?? []).length >= 2 && (
+                <button
+                  onClick={() => openCatchUp(threadRoot.id)}
+                  className="mx-4 mt-3 flex items-center justify-center gap-1.5 rounded-lg bg-blush-300/10 py-1.5 text-xs font-medium text-blush-100 hover:bg-blush-300/20"
+                >
+                  <Sparkle size={12} /> Summarise this thread
+                </button>
+              )}
               <div className="flex-1 overflow-y-auto pb-4">
                 <MessageItem {...itemProps} message={threadRoot} compact={false} replies={[]} inThread />
                 <div className="my-2 flex items-center gap-3 px-4 text-xs text-muted">
@@ -525,13 +604,43 @@ export default function ChannelView(props: Props) {
               </div>
               {isMember && (
                 <div className="p-4">
-                  <Composer me={me} profiles={profiles} placeholder="Reply…" onSend={(c, a) => send(c, a, threadRoot.id)} onTyping={sendTyping} small />
+                  {replyFor?.inThread && (
+                    <SmartReplies
+                      key={replyFor.id}
+                      messageId={replyFor.id}
+                      author={replyFor.author}
+                      onPick={(t) => {
+                        threadComposerApi.current?.setText(t);
+                        setReplyFor(null);
+                      }}
+                      onClose={() => setReplyFor(null)}
+                    />
+                  )}
+                  <Composer apiRef={threadComposerApi} me={me} profiles={profiles} placeholder="Reply…" onSend={(c, a) => send(c, a, threadRoot.id)} onTyping={sendTyping} small />
                 </div>
               )}
             </>
           )}
           {panel === "thread" && !threadRoot && (
             <PanelHeader title="Thread" subtitle="This message is no longer available" onClose={() => setPanel(null)} />
+          )}
+          {panel === "ai" && (
+            <>
+              <PanelHeader
+                title={aiThread ? "Thread summary" : "Catch me up"}
+                subtitle={aiThread ? "AI summary of the thread" : channel.is_dm ? title : `#${channel.name}`}
+                onClose={() => (aiThread ? setPanel("thread") : setPanel(null))}
+              />
+              <CatchUpPanel
+                key={`${aiThread ?? "channel"}`}
+                channelId={channel.id}
+                since={since}
+                threadId={aiThread}
+                profiles={profiles}
+                canAddTasks={isMember && !channel.is_dm}
+                onAddTask={(draft) => setTaskSource({ draft })}
+              />
+            </>
           )}
           {panel === "tasks" && (
             <>
@@ -546,6 +655,30 @@ export default function ChannelView(props: Props) {
             </>
           )}
         </aside>
+      )}
+
+      {taskSource && (
+        <TaskDialog
+          channelId={channel.id}
+          me={me}
+          profiles={profiles}
+          source={taskSource}
+          onClose={() => setTaskSource(null)}
+          onAdded={() => {
+            setTaskSource(null);
+            showToast("Added to Tasks ✓");
+          }}
+        />
+      )}
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 animate-pop items-center gap-3 rounded-xl border border-blush-300/40 bg-ink-800 px-4 py-2.5 text-sm text-white shadow-2xl">
+          {toast}
+          {toast.startsWith("Added to Tasks") && (
+            <button onClick={() => setPanel("tasks")} className="font-semibold text-blush-300 hover:underline">
+              Open board
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

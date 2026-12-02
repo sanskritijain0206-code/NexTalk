@@ -14,6 +14,19 @@ import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
  */
 
 export type HuddleMember = { id: string; audio: boolean; video: boolean; screen: boolean; at: string };
+export type CaptionLine = { userId: string; text: string; at: string };
+
+type SpeechResultEvent = { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> };
+type SpeechRecognitionLike = {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  start: () => void;
+  stop: () => void;
+  onresult: ((e: SpeechResultEvent) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+};
 
 type Signal =
   | { from: string; to: string; type: "offer" | "answer"; sdp: RTCSessionDescriptionInit }
@@ -36,8 +49,16 @@ export class HuddleEngine {
   video: MediaStreamTrack | null = null;
   screen: MediaStreamTrack | null = null;
   error = "";
+  /** Final caption lines from everyone, used for AI huddle notes. */
+  transcript: CaptionLine[] = [];
+  /** Latest live caption per person (shown on screen for a few seconds). */
+  live = new Map<string, { text: string; at: number }>();
+  captionsOn = false;
+  startedAt = 0;
 
   private rt: RealtimeChannel | null = null;
+  private recognizer: SpeechRecognitionLike | null = null;
+  private lastInterimSent = 0;
   private pcs = new Map<string, RTCPeerConnection>();
   private pendingIce = new Map<string, RTCIceCandidateInit[]>();
   private joinedAt = "";
@@ -63,6 +84,7 @@ export class HuddleEngine {
     });
     rt.on("presence", { event: "sync" }, () => this.onSync())
       .on("broadcast", { event: "signal" }, ({ payload }) => void this.onSignal(payload as Signal))
+      .on("broadcast", { event: "caption" }, ({ payload }) => this.onCaption(payload as { from: string; text: string; final: boolean; at: string }))
       .subscribe();
     this.rt = rt;
   }
@@ -115,6 +137,9 @@ export class HuddleEngine {
     }
     this.joined = true;
     this.joinedAt = new Date().toISOString();
+    this.startedAt = Date.now();
+    this.transcript = [];
+    this.live.clear();
     this.rebuildLocal();
     await this.publish();
     this.emit();
@@ -123,6 +148,7 @@ export class HuddleEngine {
   async leave() {
     if (!this.joined) return;
     this.joined = false;
+    this.stopCaptions();
     try {
       await this.rt?.untrack();
     } catch {
@@ -206,6 +232,93 @@ export class HuddleEngine {
 
   get micOn() {
     return Boolean(this.audio?.enabled);
+  }
+
+  // ---------- live captions (Web Speech API, then shared over Realtime) ----------
+  static captionsSupported() {
+    if (typeof window === "undefined") return false;
+    const w = window as unknown as Record<string, unknown>;
+    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+  }
+
+  toggleCaptions() {
+    if (this.captionsOn) this.stopCaptions();
+    else this.startCaptions();
+    this.emit();
+  }
+
+  private startCaptions() {
+    const w = window as unknown as Record<string, new () => SpeechRecognitionLike>;
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) {
+      this.error = "Live captions need Chrome or Edge.";
+      return;
+    }
+    const rec = new Ctor();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = navigator.language || "en-US";
+    rec.onresult = (e) => {
+      if (!this.micOn) return;
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        const text = r[0].transcript.trim();
+        if (!text) continue;
+        if (r.isFinal) this.shareCaption(text, true);
+        else if (Date.now() - this.lastInterimSent > 400) {
+          this.lastInterimSent = Date.now();
+          this.shareCaption(text, false);
+        }
+      }
+    };
+    rec.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        this.error = "Captions need microphone permission.";
+        this.stopCaptions();
+        this.emit();
+      }
+    };
+    rec.onend = () => {
+      if (this.captionsOn && this.recognizer === rec) {
+        try {
+          rec.start();
+        } catch {
+          /* already restarting */
+        }
+      }
+    };
+    this.recognizer = rec;
+    this.captionsOn = true;
+    try {
+      rec.start();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private stopCaptions() {
+    this.captionsOn = false;
+    const rec = this.recognizer;
+    this.recognizer = null;
+    try {
+      rec?.stop();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private shareCaption(text: string, final: boolean) {
+    const at = new Date().toISOString();
+    this.onCaption({ from: this.meId, text, final, at });
+    void this.rt?.send({ type: "broadcast", event: "caption", payload: { from: this.meId, text, final, at } });
+  }
+
+  private onCaption(c: { from: string; text: string; final: boolean; at: string }) {
+    if (!this.joined || !c?.from || typeof c.text !== "string") return;
+    const text = c.text.slice(0, 600);
+    this.live.set(c.from, { text, at: Date.now() });
+    if (c.final) this.transcript.push({ userId: c.from, text, at: c.at });
+    this.emit();
   }
 
   // ---------- WebRTC ----------

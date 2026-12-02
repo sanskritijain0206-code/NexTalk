@@ -2,7 +2,8 @@
 
 import { useEffect, useReducer, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { HuddleEngine } from "@/lib/huddle";
+import { HuddleEngine, type CaptionLine } from "@/lib/huddle";
+import { ai } from "@/lib/ai";
 import type { Channel, Profile } from "@/lib/types";
 import Avatar from "./Avatar";
 
@@ -96,8 +97,34 @@ type RoomProps = {
   onMinimize: (v: boolean) => void;
 };
 
-export function HuddleRoom({ engine, me, profiles, title, minimized, onMinimize }: RoomProps) {
+export function HuddleRoom({ engine, me, profiles, channel, title, minimized, onMinimize }: RoomProps) {
   const [seconds, setSeconds] = useState(0);
+  const [notes, setNotes] = useState<{ busy: boolean; msg: string }>({ busy: false, msg: "" });
+
+  async function postNotes(lines: CaptionLine[], minutes: number) {
+    if (!channel) return;
+    setNotes({ busy: true, msg: "" });
+    try {
+      const transcript = lines.map((l) => ({ name: profiles[l.userId]?.full_name ?? "Someone", text: l.text, at: l.at.slice(11, 19) }));
+      const { notes: text } = await ai<{ notes: string }>("huddle_summary", { channelId: channel.id, transcript, minutes: Math.max(1, Math.round(minutes)) });
+      const { error } = await supabase()
+        .from("messages")
+        .insert({ channel_id: channel.id, user_id: me.id, content: `📝 **Huddle notes** _(AI summary)_\n\n${text}` });
+      if (error) throw error;
+      setNotes({ busy: false, msg: "Notes posted to the channel ✓" });
+    } catch (e) {
+      setNotes({ busy: false, msg: e instanceof Error ? e.message : "Couldn't create notes." });
+    }
+  }
+
+  async function leave() {
+    const alone = engine.members.every((m) => m.id === me.id);
+    const lines = [...engine.transcript];
+    const minutes = (Date.now() - engine.startedAt) / 60000;
+    await engine.leave();
+    // The last person out turns the conversation into notes automatically.
+    if (alone && lines.length >= 3) await postNotes(lines, minutes);
+  }
   useEffect(() => {
     if (!engine.joined) return;
     const start = Date.now();
@@ -128,8 +155,13 @@ export function HuddleRoom({ engine, me, profiles, title, minimized, onMinimize 
           <path d="M3 4h18v12H3zM8 20h8M12 16v4" />
         </Control>
       )}
+      {!minimized && (
+        <Control on={!engine.captionsOn} onClick={() => engine.toggleCaptions()} label={engine.captionsOn ? "Turn off live captions" : "Turn on live captions"}>
+          <path d="M3 5h18v14H3zM10 10.5a2 2 0 1 0 0 3M17 10.5a2 2 0 1 0 0 3" />
+        </Control>
+      )}
       <button
-        onClick={() => void engine.leave()}
+        onClick={() => void leave()}
         title="Leave huddle"
         className="flex h-11 items-center gap-2 rounded-full bg-red-500 px-5 text-sm font-semibold text-white transition hover:bg-red-400"
       >
@@ -179,6 +211,15 @@ export function HuddleRoom({ engine, me, profiles, title, minimized, onMinimize 
             {engine.members.length} {engine.members.length === 1 ? "person" : "people"} · <span className="tabular-nums">{clock}</span>
           </p>
         </div>
+        {notes.msg && <span className="hidden text-xs text-muted sm:inline">{notes.msg}</span>}
+        <button
+          onClick={() => void postNotes(engine.transcript, (Date.now() - engine.startedAt) / 60000)}
+          disabled={notes.busy || engine.transcript.length === 0}
+          title={engine.transcript.length ? "Summarise this huddle with AI and post the notes in the channel" : "Turn on live captions (CC) so there is something to summarise"}
+          className="rounded-lg border border-blush-300/40 bg-blush-300/10 px-3 py-1.5 text-sm font-medium text-blush-100 hover:bg-blush-300/20 disabled:opacity-40"
+        >
+          {notes.busy ? "Writing notes…" : "✨ AI notes"}
+        </button>
         <button onClick={() => onMinimize(true)} className="rounded-lg border border-ink-600 px-3 py-1.5 text-sm text-mist hover:border-blush-300/50 hover:text-white">
           Minimise
         </button>
@@ -217,6 +258,8 @@ export function HuddleRoom({ engine, me, profiles, title, minimized, onMinimize 
         })}
       </div>
 
+      <Captions engine={engine} profiles={profiles} />
+
       {others.length === 0 && <p className="pb-2 text-center text-sm text-muted">Waiting for others to join… They&apos;ll see a Join button in the channel.</p>}
 
       <div className="border-t border-ink-700 py-4">{controls}</div>
@@ -237,5 +280,20 @@ function Control({ on, onClick, label, children }: { on: boolean; onClick: () =>
         {children}
       </svg>
     </button>
+  );
+}
+
+function Captions({ engine, profiles }: { engine: HuddleEngine; profiles: Record<string, Profile> }) {
+  const now = Date.now();
+  const lines = [...engine.live.entries()].filter(([, c]) => now - c.at < 6000).sort((a, b) => a[1].at - b[1].at).slice(-3);
+  if (!lines.length) return null;
+  return (
+    <div className="mx-auto mb-2 w-full max-w-3xl space-y-1 px-5" aria-live="polite">
+      {lines.map(([id, c]) => (
+        <p key={id} className="animate-pop rounded-lg bg-black/70 px-3 py-1.5 text-center text-[15px] text-white">
+          <span className="font-semibold text-blush-200">{profiles[id]?.full_name.split(" ")[0] ?? "Someone"}:</span> {c.text}
+        </p>
+      ))}
+    </div>
   );
 }

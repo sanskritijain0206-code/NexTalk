@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type Ref } from "react";
 import { supabase } from "@/lib/supabase";
 import { fileSize, QUICK_EMOJIS } from "@/lib/format";
 import type { Attachment, Profile } from "@/lib/types";
@@ -8,7 +8,10 @@ import Avatar from "./Avatar";
 
 const MAX_FILE = 10 * 1024 * 1024;
 
+export type ComposerApi = { setText: (text: string) => void };
+
 type Props = {
+  apiRef?: Ref<ComposerApi>;
   me: Profile;
   profiles: Record<string, Profile>;
   placeholder: string;
@@ -17,7 +20,7 @@ type Props = {
   onTyping: () => void;
 };
 
-export default function Composer({ me, profiles, placeholder, small, onSend, onTyping }: Props) {
+export default function Composer({ apiRef, me, profiles, placeholder, small, onSend, onTyping }: Props) {
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,6 +31,16 @@ export default function Composer({ me, profiles, placeholder, small, onSend, onT
   const area = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const lastTyping = useRef(0);
+  useImperativeHandle(apiRef, () => ({
+    setText(t: string) {
+      setText(t);
+      requestAnimationFrame(() => {
+        area.current?.focus();
+        area.current?.setSelectionRange(t.length, t.length);
+        resize();
+      });
+    },
+  }));
   const previewUrl = useMemo(() => (file && file.type.startsWith("image/") ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);

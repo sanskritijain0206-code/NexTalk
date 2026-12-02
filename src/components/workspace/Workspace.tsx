@@ -8,9 +8,10 @@ import type { Channel, Message, MyChannel, Profile } from "@/lib/types";
 import Sidebar from "./Sidebar";
 import ChannelView from "./ChannelView";
 import { HuddleAudio, HuddleRoom, useHuddle } from "./Huddle";
+import { AskModal } from "./AIPanels";
 import { BrowseChannelsModal, CreateChannelModal, NewDMModal, ProfileModal, SearchModal } from "./Modals";
 
-export type ModalName = "create" | "browse" | "dm" | "profile" | "search" | null;
+export type ModalName = "create" | "browse" | "dm" | "profile" | "search" | "ask" | null;
 
 export default function Workspace() {
   const router = useRouter();
@@ -263,6 +264,10 @@ export default function Workspace() {
         e.preventDefault();
         setModal("search");
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        setModal("ask");
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -387,6 +392,16 @@ export default function Workspace() {
         />
       )}
       {modal === "profile" && <ProfileModal me={me} onClose={() => setModal(null)} />}
+      {modal === "ask" && (
+        <AskModal
+          profiles={profiles}
+          onClose={() => setModal(null)}
+          onGo={(channelId) => {
+            setModal(null);
+            openChannel(channelId);
+          }}
+        />
+      )}
       {modal === "search" && (
         <SearchModal
           profiles={profiles}

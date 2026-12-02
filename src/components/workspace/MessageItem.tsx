@@ -5,6 +5,8 @@ import RichText from "@/components/RichText";
 import { fileSize, QUICK_EMOJIS, timeOf } from "@/lib/format";
 import type { Message, Profile, Reaction } from "@/lib/types";
 import Avatar from "./Avatar";
+import { Sparkle } from "./AIPanels";
+import { looksLikeTask } from "@/lib/ai";
 
 type Props = {
   message: Message;
@@ -19,9 +21,11 @@ type Props = {
   onEdit: (id: string, content: string) => Promise<void>;
   onDelete: (id: string) => void;
   onThread?: () => void;
+  onSuggestReplies?: (id: string) => void;
+  onMakeTask?: (id: string) => void;
 };
 
-function MessageItem({ message: m, compact, me, profiles, usernames, reactionsByMsg, replies, inThread, onReact, onEdit, onDelete, onThread }: Props) {
+function MessageItem({ message: m, compact, me, profiles, usernames, reactionsByMsg, replies, inThread, onReact, onEdit, onDelete, onThread, onSuggestReplies, onMakeTask }: Props) {
   const [picker, setPicker] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.content);
@@ -149,6 +153,15 @@ function MessageItem({ message: m, compact, me, profiles, usernames, reactionsBy
           </div>
         )}
 
+        {onMakeTask && !editing && m.content && looksLikeTask(m.content) && (
+          <button
+            onClick={() => onMakeTask(m.id)}
+            className="mt-1 inline-flex items-center gap-1 rounded-full border border-blush-300/25 px-2 py-0.5 text-[11px] text-blush-200/80 opacity-70 transition hover:border-blush-300/60 hover:bg-blush-300/10 hover:opacity-100"
+          >
+            <Sparkle size={10} /> Looks like a to-do · Add to tasks
+          </button>
+        )}
+
         {!inThread && replies.length > 0 && (
           <button onClick={onThread} className="mt-1.5 flex items-center gap-2 rounded-lg py-1 pr-3 text-xs hover:bg-ink-800">
             <span className="flex -space-x-1">
@@ -178,6 +191,16 @@ function MessageItem({ message: m, compact, me, profiles, usernames, reactionsBy
           {!inThread && onThread && (
             <ToolButton title="Reply in thread" onClick={onThread}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+            </ToolButton>
+          )}
+          {!mine && onSuggestReplies && m.content && (
+            <ToolButton title="Suggest replies (AI)" onClick={() => onSuggestReplies(m.id)}>
+              <span className="text-blush-300"><Sparkle size={14} /></span>
+            </ToolButton>
+          )}
+          {onMakeTask && m.content && (
+            <ToolButton title="Turn into a task (AI)" onClick={() => onMakeTask(m.id)}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
             </ToolButton>
           )}
           {mine && m.content && (
