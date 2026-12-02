@@ -30,7 +30,7 @@ type Message = {
 
 const BASE = (Deno.env.get("AI_BASE_URL") || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/$/, "");
 const KEY = Deno.env.get("AI_API_KEY") || Deno.env.get("GEMINI_API_KEY") || "";
-const MODELS = [Deno.env.get("AI_MODEL") || "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash"].filter(
+const MODELS = [Deno.env.get("AI_MODEL") || "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"].filter(
   (m, i, a) => a.indexOf(m) === i,
 );
 
@@ -70,16 +70,25 @@ async function call(model: string, messages: ChatMessage[], json: boolean) {
 async function complete(messages: ChatMessage[], json = false): Promise<string> {
   if (!aiConfigured) throw new AIError("AI isn't set up yet: add an AI_API_KEY in your hosting settings.", 503);
   let last = "";
+  let busy = false;
   for (const model of MODELS) {
-    let r = await call(model, messages, json);
-    if (!r.ok && json && r.status === 400 && /response_format|json/i.test(r.text)) r = await call(model, messages, false);
-    if (r.ok) return r.content;
-    last = `${r.status} ${r.text.slice(0, 300)}`;
-    if (r.status === 429) throw new AIError("The AI is busy right now (rate limit). Try again in a minute.", 429);
-    if (r.status === 401 || r.status === 403) throw new AIError("The AI key was rejected. Check AI_API_KEY.", 502);
-    if (r.status !== 404 && r.status !== 400) break; // only fall back when the model name is the problem
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let r = await call(model, messages, json);
+      if (!r.ok && json && r.status === 400 && /response_format|json/i.test(r.text)) r = await call(model, messages, false);
+      if (r.ok) return r.content;
+      last = `${model}: ${r.status} ${r.text.slice(0, 300)}`;
+      if (r.status === 401 || r.status === 403) throw new AIError("The AI key was rejected. Check AI_API_KEY.", 502);
+      if (r.status === 429 || r.status >= 500) {
+        // Overloaded or rate-limited: wait a moment, retry once, then try the next model.
+        busy = true;
+        if (attempt === 0) await new Promise((res) => setTimeout(res, 900));
+        continue;
+      }
+      break; // 400/404 (e.g. model not available): go straight to the next model
+    }
   }
   console.error("[ai] request failed:", last);
+  if (busy) throw new AIError("The AI is very busy right now. Please try again in a minute.", 503);
   throw new AIError("The AI request failed. Please try again.", 502);
 }
 

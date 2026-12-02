@@ -44,9 +44,10 @@ export function localToday() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** Cheap check for messages that look like action items, to offer "Make a task". */
+/** Cheap check for messages that look like action items, to offer "Add to tasks". */
 export function looksLikeTask(text: string) {
-  return /\b(can (some|any)one|could you|can you|please|todo|to-do|need(s)? to|has to|have to|must|should|by (mon|tues|wednes|thurs|fri|satur|sun)day|by tomorrow|by tonight|by eod|deadline|due|assign|fix|finish|submit|review|prepare|send|update|deploy|let'?s)\b/i.test(
-    text,
-  );
+  const request = /\b(can|could|would) (you|someone|somebody|anyone|we)\b[^?]*\b(fix|do|make|send|share|review|check|finish|update|prepare|write|add|create|book|call|look into|handle|take care)\b/i;
+  const explicit = /\b(todo|to-do|action item|don'?t forget|remind (me|us)|please (fix|send|share|review|check|finish|update|prepare|add|create)|need(s)? to|has to|have to|must)\b/i;
+  const deadline = /\b(by|before|due) (mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(by|before|due) (tomorrow|tonight|eod|end of (the )?(day|week)|next week|\d{1,2}(st|nd|rd|th)?\b)/i;
+  return request.test(text) || explicit.test(text) || deadline.test(text);
 }
