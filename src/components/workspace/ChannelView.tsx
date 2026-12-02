@@ -495,7 +495,7 @@ export default function ChannelView(props: Props) {
               <div className="flex-1 overflow-y-auto pb-4">
                 <MessageItem {...itemProps} message={threadRoot} compact={false} replies={[]} inThread />
                 <div className="my-2 flex items-center gap-3 px-4 text-xs text-muted">
-                  <span>{(repliesByParent[threadRoot.id] ?? []).length} replies</span>
+                  <span>{(repliesByParent[threadRoot.id] ?? []).length} {(repliesByParent[threadRoot.id] ?? []).length === 1 ? "reply" : "replies"}</span>
                   <div className="h-px flex-1 bg-ink-700" />
                 </div>
                 {(repliesByParent[threadRoot.id] ?? []).map((r) => (
