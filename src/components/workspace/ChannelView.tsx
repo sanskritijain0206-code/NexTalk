@@ -11,6 +11,8 @@ import MessageItem from "./MessageItem";
 import TasksPanel from "./TasksPanel";
 import DetailsPanel from "./DetailsPanel";
 import { LockIcon } from "./Sidebar";
+import { HuddleBanner } from "./Huddle";
+import type { HuddleEngine } from "@/lib/huddle";
 
 const PAGE = 50;
 
@@ -26,12 +28,14 @@ type Props = {
   onMarkRead: () => void;
   onOpenDM: (userId: string) => Promise<void>;
   onMenu: () => void;
+  huddle: HuddleEngine;
+  onShowHuddle: () => void;
 };
 
 type Panel = "thread" | "tasks" | "details" | null;
 
 export default function ChannelView(props: Props) {
-  const { channel, me, profiles, online, isMember, dmUserId, onJoin, onLeave, onMarkRead, onOpenDM, onMenu } = props;
+  const { channel, me, profiles, online, isMember, dmUserId, onJoin, onLeave, onMarkRead, onOpenDM, onMenu, huddle, onShowHuddle } = props;
   const sb = supabase();
 
   const [messages, setMessages] = useState<Message[]>([]);
@@ -294,11 +298,22 @@ export default function ChannelView(props: Props) {
     [sb, threadId],
   );
 
+  const watchingHuddle = huddle.channelId === channel.id;
+  const inThisHuddle = watchingHuddle && huddle.joined;
+  const huddleCount = watchingHuddle ? huddle.members.length : 0;
+
   async function startHuddle() {
-    const room = `NexTalk-${channel.id.slice(0, 8)}-${channel.is_dm ? "dm" : channel.name}`;
-    const url = `https://meet.jit.si/${encodeURIComponent(room)}`;
-    window.open(url, "_blank", "noopener");
-    if (isMember) await send(`📞 Started a huddle. Join here: ${url}`, null).catch(() => {});
+    if (huddle.joined) {
+      onShowHuddle();
+      if (inThisHuddle) return;
+      if (!confirm("Leave your current huddle and join this one?")) return;
+      await huddle.leave();
+    }
+    if (huddle.channelId !== channel.id) return;
+    const first = huddle.members.length === 0;
+    onShowHuddle();
+    await huddle.join();
+    if (first && isMember) await send("📞 Started a huddle. Click **Join** at the top of the channel to hop in.", null).catch(() => {});
   }
 
   function openThread(id: string) {
@@ -365,7 +380,12 @@ export default function ChannelView(props: Props) {
             </p>
           </div>
           <div className="flex items-center gap-1">
-            <HeaderButton onClick={startHuddle} title="Start a video huddle" label="Huddle">
+            <HeaderButton
+              onClick={() => void startHuddle()}
+              title={inThisHuddle ? "Open huddle" : huddleCount ? "Join the huddle" : "Start a video huddle"}
+              label={inThisHuddle ? "In huddle" : huddleCount ? `Join huddle (${huddleCount})` : "Huddle"}
+              active={inThisHuddle}
+            >
               <path d="M15 10l5-3v10l-5-3M4 6h11v12H4z" />
             </HeaderButton>
             {!channel.is_dm && (
@@ -378,6 +398,7 @@ export default function ChannelView(props: Props) {
             </HeaderButton>
           </div>
         </header>
+        {watchingHuddle && <HuddleBanner engine={huddle} profiles={profiles} onJoin={() => void startHuddle()} />}
 
         {/* Messages */}
         <div ref={scroller} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-y-auto">

@@ -7,6 +7,7 @@ import { isConfigured, supabase } from "@/lib/supabase";
 import type { Channel, Message, MyChannel, Profile } from "@/lib/types";
 import Sidebar from "./Sidebar";
 import ChannelView from "./ChannelView";
+import { HuddleAudio, HuddleRoom, useHuddle } from "./Huddle";
 import { BrowseChannelsModal, CreateChannelModal, NewDMModal, ProfileModal, SearchModal } from "./Modals";
 
 export type ModalName = "create" | "browse" | "dm" | "profile" | "search" | null;
@@ -32,6 +33,8 @@ export default function Workspace() {
   });
 
   const me = userId ? profiles[userId] : undefined;
+  const huddle = useHuddle(userId ?? "", activeId);
+  const [huddleMin, setHuddleMin] = useState(false);
 
   // ---------- loaders ----------
   const loadProfiles = useCallback(async () => {
@@ -320,6 +323,8 @@ export default function Workspace() {
             onOpenDM={openDM}
             onMenu={() => setSidebarOpen(true)}
             dmUserId={(active as MyChannel).dmUserId}
+            huddle={huddle}
+            onShowHuddle={() => setHuddleMin(false)}
           />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
@@ -330,6 +335,21 @@ export default function Workspace() {
           </div>
         )}
       </main>
+
+      <HuddleAudio engine={huddle} />
+      <HuddleRoom
+        engine={huddle}
+        me={me}
+        profiles={profiles}
+        channel={channels.find((c) => c.id === huddle.channelId) ?? null}
+        title={(() => {
+          const c = channels.find((x) => x.id === huddle.channelId);
+          if (!c) return "this channel";
+          return c.is_dm ? profiles[c.dmUserId ?? ""]?.full_name ?? "a DM" : `#${c.name}`;
+        })()}
+        minimized={huddleMin}
+        onMinimize={setHuddleMin}
+      />
 
       {modal === "create" && (
         <CreateChannelModal

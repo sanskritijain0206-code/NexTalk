@@ -31,7 +31,7 @@ NexTalk is a Slack-style collaboration platform built as a semester major projec
 | **Presence** | See who is online, plus live "is typing…" indicators |
 | **Unread badges** | Per-channel unread counts and optional desktop notifications |
 | **Tasks** | A board in every channel: to do, in progress, done, with assignees, due dates and a progress bar |
-| **Huddles** | Start a video call from any channel or DM with one click (powered by Jitsi Meet) |
+| **Huddles** | Built-in video and audio calls in any channel or DM: camera, mic, screen sharing, a live "huddle in progress" banner and a minimised mini-player. Peer-to-peer over WebRTC, with Supabase Realtime for signalling. No login or third-party service |
 | **Search** | Search every message you can see (Ctrl/⌘ + K) |
 | **Responsive** | Works on desktop and mobile |
 
@@ -50,8 +50,11 @@ Browser (Next.js + React)
    ├── Auth ───────────── sign up / sign in, sessions
    ├── PostgREST ──────── profiles, channels, members, messages, reactions, tasks
    │                      (guarded by Row Level Security policies)
-   ├── Realtime ───────── live inserts/updates/deletes, presence, typing broadcasts
+   ├── Realtime ───────── live inserts/updates/deletes, presence, typing broadcasts,
+   │                      and WebRTC signalling for huddles
    └── Storage ────────── file attachments (attachments bucket)
+
+Huddles: browser ⇄ browser over WebRTC (peer-to-peer mesh)
 ```
 
 Database tables: `profiles`, `channels`, `channel_members`, `messages`, `reactions` and `tasks`. Channel creation, direct messages and invites go through Postgres functions (`create_channel`, `get_or_create_dm`, `add_member`) so the rules can't be bypassed from the browser. See [`supabase/schema.sql`](supabase/schema.sql).
