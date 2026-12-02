@@ -30,7 +30,7 @@ type Message = {
 
 const BASE = (Deno.env.get("AI_BASE_URL") || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/$/, "");
 const KEY = Deno.env.get("AI_API_KEY") || Deno.env.get("GEMINI_API_KEY") || "";
-const MODELS = [Deno.env.get("AI_MODEL") || "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"].filter(
+const MODELS = [Deno.env.get("AI_MODEL") || "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.1-flash-lite", "gemini-3.8-flash"].filter(
   (m, i, a) => a.indexOf(m) === i,
 );
 
@@ -52,7 +52,7 @@ async function call(model: string, messages: ChatMessage[], json: boolean) {
     const res = await fetch(`${BASE}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${KEY}` },
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(20_000),
       body: JSON.stringify({
         model,
         messages,
@@ -167,7 +167,7 @@ function clip(s: unknown, max: number) {
 }
 
 // ---------- actions ----------
-async function catchUp(ctx: Ctx, body: { channelId: string; since?: string; threadId?: string }) {
+async function catchUp(ctx: Ctx, body: { channelId: string; since?: string; threadId?: string; today?: string }) {
   let msgs: Message[] = [];
   let scope = "unread";
   if (body.threadId) {
@@ -205,6 +205,7 @@ async function catchUp(ctx: Ctx, body: { channelId: string; since?: string; thre
     {
       role: "user",
       content:
+        `Today is ${todayLine(body.today)}.\n` +
         `Catch ${me?.full_name ?? "me"} (@${me?.username ?? ""}) up on these ${scope === "thread" ? "thread" : scope === "unread" ? "unread" : "recent"} messages.\n\n` +
         msgs.map((m) => line(ctx, m)).join("\n") +
         `\n\nReturn JSON: {"headline": one short sentence, "bullets": up to 5 key points, "decisions": decisions made (may be empty), ` +
@@ -271,6 +272,12 @@ async function messageToTask(ctx: Ctx, body: { messageId: string; today?: string
   const assignee = Object.values(ctx.profiles).find((p) => p.username === uname)?.id ?? null;
   const due = /^\d{4}-\d{2}-\d{2}$/.test(out.due_date ?? "") ? out.due_date : null;
   return { is_task: Boolean(out.is_task), title: clip(out.title, 200), assignee_id: assignee, due_date: due };
+}
+
+function todayLine(today?: string) {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(today ?? "") ? (today as string) : new Date().toISOString().slice(0, 10);
+  const weekday = new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+  return `${weekday}, ${d} (resolve words like "Friday" or "tomorrow" relative to this)`;
 }
 
 const STOP = new Set(

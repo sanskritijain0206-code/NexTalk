@@ -47,7 +47,7 @@ export function CatchUpPanel({
 
   useEffect(() => {
     let alive = true;
-    ai<CatchUp>("catchup", { channelId, since, threadId: threadId ?? undefined })
+    ai<CatchUp>("catchup", { channelId, since, threadId: threadId ?? undefined, today: localToday() })
       .then((d) => alive && setData(d))
       .catch((e) => alive && setError(e instanceof Error ? e.message : "Something went wrong."));
     return () => {
