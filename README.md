@@ -33,6 +33,11 @@ NexTalk is a Slack-style collaboration platform built as a semester major projec
 | **Tasks** | A board in every channel: to do, in progress, done, with assignees, due dates and a progress bar |
 | **Huddles** | Built-in video and audio calls in any channel or DM: camera, mic, screen sharing, a live "huddle in progress" banner and a minimised mini-player. Peer-to-peer over WebRTC, with Supabase Realtime for signalling. No login or third-party service |
 | **Search** | Search every message you can see (Ctrl/⌘ + K) |
+| **✨ Catch me up** | One-click AI summary of new messages or a thread: key points, decisions, open questions, action items and what needs *your* attention |
+| **✨ Smart replies** | Three suggested replies to any message, ready to edit |
+| **✨ Messages → tasks** | The AI spots to-dos in chat and turns them into tasks with assignee and due date ("by Friday" becomes a real date) |
+| **✨ Ask NexTalk AI** | Ask questions about your team's history ("what did we decide about the deadline?") and get answers with clickable sources (Ctrl/⌘ + J) |
+| **✨ Huddle captions & notes** | Live captions in calls, plus AI meeting notes (summary, decisions, action items) posted to the channel |
 | **Responsive** | Works on desktop and mobile |
 
 ## Tech stack
@@ -52,7 +57,9 @@ Browser (Next.js + React)
    │                      (guarded by Row Level Security policies)
    ├── Realtime ───────── live inserts/updates/deletes, presence, typing broadcasts,
    │                      and WebRTC signalling for huddles
-   └── Storage ────────── file attachments (attachments bucket)
+   ├── Storage ────────── file attachments (attachments bucket)
+   └── Edge Function ──── `ai`: verifies the user, reads messages with their own
+                          permissions (RLS), calls an LLM (Gemini by default)
 
 Huddles: browser ⇄ browser over WebRTC (peer-to-peer mesh)
 ```
@@ -64,7 +71,14 @@ Database tables: `profiles`, `channels`, `channel_members`, `messages`, `reactio
 1. Create a free project at [supabase.com](https://supabase.com).
 2. In Supabase, open **SQL Editor**, paste the contents of `supabase/schema.sql` and click **Run**.
 3. Copy `.env.example` to `.env.local` and fill in your project URL and anon key (from **Project Settings → API**).
-4. Install and start:
+4. (Optional, for AI features) Deploy the edge function and set your key:
+
+```bash
+supabase functions deploy ai
+supabase secrets set AI_API_KEY=your-gemini-key   # free key: aistudio.google.com/apikey
+```
+
+5. Install and start:
 
 ```bash
 npm install
@@ -88,6 +102,7 @@ src/
                         threads, tasks, details and dialogs
   lib/                  Supabase client, types and helpers
 supabase/schema.sql     Tables, security policies, functions and realtime setup
+supabase/functions/ai   NexTalk AI edge function (summaries, replies, tasks, Q&A, notes)
 ```
 
 ## Author

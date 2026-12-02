@@ -1,9 +1,102 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/config";
-import { AIError, aiConfigured, complete, completeJSON } from "@/lib/ai-server";
-import type { Channel, Message, Profile } from "@/lib/types";
+// NexTalk AI: a Supabase Edge Function.
+// Deploy:  supabase functions deploy ai      (or paste into Dashboard → Edge Functions)
+// Secret:  supabase secrets set AI_API_KEY=...  (Gemini key; optional AI_BASE_URL / AI_MODEL)
+//
+// It verifies the caller's session and reads messages with *their* permissions
+// (Row Level Security), so people can only ever summarise what they can already see.
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 
-export const maxDuration = 60;
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "https://bcyxtqfuogpnhadkisyq.supabase.co";
+const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "sb_publishable_p8IxYjUxgVjJ7rfbeUcUXA__a2Fsvf1";
+
+type Profile = { id: string; username: string; full_name: string };
+type Channel = { id: string; name: string; is_dm: boolean };
+type Attachment = { name: string };
+type Message = {
+  id: string;
+  channel_id: string;
+  user_id: string;
+  parent_id: string | null;
+  content: string;
+  attachment: Attachment | null;
+  created_at: string;
+};
+
+/**
+ * Server-side AI client. Talks to any OpenAI-compatible chat API.
+ * Defaults to Google Gemini; set AI_BASE_URL / AI_MODEL to use Groq, OpenAI, etc.
+ * The key never reaches the browser.
+ */
+
+const BASE = (Deno.env.get("AI_BASE_URL") || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/$/, "");
+const KEY = Deno.env.get("AI_API_KEY") || Deno.env.get("GEMINI_API_KEY") || "";
+const MODELS = [Deno.env.get("AI_MODEL") || "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash"].filter(
+  (m, i, a) => a.indexOf(m) === i,
+);
+
+const aiConfigured = Boolean(KEY);
+
+type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+
+class AIError extends Error {
+  status: number;
+  constructor(message: string, status = 500) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function call(model: string, messages: ChatMessage[], json: boolean) {
+  const res = await fetch(`${BASE}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${KEY}` },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.3,
+      ...(json ? { response_format: { type: "json_object" } } : {}),
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    return { ok: false as const, status: res.status, text };
+  }
+  const data = await res.json();
+  const content: string = data?.choices?.[0]?.message?.content ?? "";
+  return { ok: true as const, content };
+}
+
+/** Runs a chat completion, trying fallback models if the first isn't available. */
+async function complete(messages: ChatMessage[], json = false): Promise<string> {
+  if (!aiConfigured) throw new AIError("AI isn't set up yet: add an AI_API_KEY in your hosting settings.", 503);
+  let last = "";
+  for (const model of MODELS) {
+    let r = await call(model, messages, json);
+    if (!r.ok && json && r.status === 400 && /response_format|json/i.test(r.text)) r = await call(model, messages, false);
+    if (r.ok) return r.content;
+    last = `${r.status} ${r.text.slice(0, 300)}`;
+    if (r.status === 429) throw new AIError("The AI is busy right now (rate limit). Try again in a minute.", 429);
+    if (r.status === 401 || r.status === 403) throw new AIError("The AI key was rejected. Check AI_API_KEY.", 502);
+    if (r.status !== 404 && r.status !== 400) break; // only fall back when the model name is the problem
+  }
+  console.error("[ai] request failed:", last);
+  throw new AIError("The AI request failed. Please try again.", 502);
+}
+
+/** Like complete(), but parses a JSON object out of the reply. */
+async function completeJSON<T>(messages: ChatMessage[]): Promise<T> {
+  const raw = await complete(messages, true);
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1)) as T;
+  } catch {
+    console.error("[ai] bad JSON:", raw.slice(0, 500));
+    throw new AIError("The AI returned something unexpected. Please try again.", 502);
+  }
+}
+
 
 // ---------- helpers ----------
 const hits = new Map<string, number[]>();
@@ -15,8 +108,18 @@ function rateLimited(userId: string) {
   return recent.length > 30;
 }
 
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+}
+
 function fail(message: string, status = 400) {
-  return Response.json({ error: message }, { status });
+  return json({ error: message }, status);
 }
 
 type Ctx = { sb: SupabaseClient; userId: string; profiles: Record<string, Profile> };
@@ -228,7 +331,7 @@ async function huddleSummary(ctx: Ctx, body: { channelId: string; transcript: { 
 }
 
 // ---------- handler ----------
-export async function POST(request: Request) {
+async function handle(request: Request) {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) return fail("Not signed in", 401);
 
@@ -257,15 +360,15 @@ export async function POST(request: Request) {
   try {
     switch (body.action) {
       case "catchup":
-        return Response.json(await catchUp(ctx, body as never));
+        return json(await catchUp(ctx, body as never));
       case "replies":
-        return Response.json(await smartReplies(ctx, body as never));
+        return json(await smartReplies(ctx, body as never));
       case "task":
-        return Response.json(await messageToTask(ctx, body as never));
+        return json(await messageToTask(ctx, body as never));
       case "ask":
-        return Response.json(await ask(ctx, body as never));
+        return json(await ask(ctx, body as never));
       case "huddle_summary":
-        return Response.json(await huddleSummary(ctx, body as never));
+        return json(await huddleSummary(ctx, body as never));
       default:
         return fail("Unknown action");
     }
@@ -276,6 +379,9 @@ export async function POST(request: Request) {
   }
 }
 
-export async function GET() {
-  return Response.json({ ready: aiConfigured });
-}
+Deno.serve(async (request) => {
+  if (request.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (request.method === "GET") return json({ ready: aiConfigured });
+  if (request.method !== "POST") return fail("Method not allowed", 405);
+  return handle(request);
+});

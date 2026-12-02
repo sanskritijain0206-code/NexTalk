@@ -21,19 +21,21 @@ export type AskResult = {
   sources: { n: number; id: string; channel_id: string; channel: string; author: string; content: string; created_at: string }[];
 };
 
-/** Calls the NexTalk AI route with the signed-in user's session. */
+/** Calls the NexTalk AI edge function with the signed-in user's session. */
 export async function ai<T>(action: string, payload: Record<string, unknown>): Promise<T> {
-  const { data } = await supabase().auth.getSession();
-  const token = data.session?.access_token;
-  if (!token) throw new Error("Please sign in again.");
-  const res = await fetch("/api/ai", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ action, ...payload }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || "The AI request failed.");
-  return json as T;
+  const { data, error } = await supabase().functions.invoke("ai", { body: { action, ...payload } });
+  if (error) {
+    let message = "The AI request failed.";
+    const ctx = (error as { context?: Response }).context;
+    if (ctx && typeof ctx.json === "function") {
+      const body = await ctx.json().catch(() => null);
+      if (body?.error) message = body.error;
+    } else if (error.message?.includes("Failed to send")) {
+      message = "Couldn't reach NexTalk AI. Check your connection and try again.";
+    }
+    throw new Error(message);
+  }
+  return data as T;
 }
 
 /** Today's date in the user's own time zone, as YYYY-MM-DD. */
