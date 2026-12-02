@@ -30,12 +30,12 @@ export function useHuddle(meId: string, activeChannelId: string | null) {
   return engine;
 }
 
-function Video({ stream, muted, mirror }: { stream: MediaStream; muted?: boolean; mirror?: boolean }) {
+function Video({ stream, muted, mirror, contain }: { stream: MediaStream; muted?: boolean; mirror?: boolean; contain?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream;
   }, [stream]);
-  return <video ref={ref} autoPlay playsInline muted={muted} className={`h-full w-full object-cover ${mirror ? "-scale-x-100" : ""}`} />;
+  return <video ref={ref} autoPlay playsInline muted={muted} className={`h-full w-full ${contain ? "bg-black object-contain" : "object-cover"} ${mirror ? "-scale-x-100" : ""}`} />;
 }
 
 function AudioSink({ stream }: { stream: MediaStream }) {
@@ -194,7 +194,7 @@ export function HuddleRoom({ engine, me, profiles, title, minimized, onMinimize 
           return (
             <div key={t.id} className="relative min-h-40 overflow-hidden rounded-2xl border border-ink-700 bg-ink-900">
               {hasVideo && t.stream ? (
-                <Video stream={t.stream} muted mirror={t.local && !engine.screen} />
+                <Video stream={t.stream} muted mirror={t.local && !engine.screen} contain={t.local ? Boolean(engine.screen) : Boolean(t.member?.screen)} />
               ) : (
                 <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-ink-800 to-ink-900">
                   <Avatar profile={p} size={88} />
