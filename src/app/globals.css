@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-950: #0e0b14;
+  --color-ink-900: #14111c;
+  --color-ink-850: #18141f;
+  --color-ink-800: #1d1826;
+  --color-ink-700: #2a2233;
+  --color-ink-600: #3a2e3a;
+  --color-ink-500: #5a4c58;
+  --color-blush-50: #fff5f8;
+  --color-blush-100: #fde4ec;
+  --color-blush-200: #f8c8dc;
+  --color-blush-300: #f4a7c0;
+  --color-blush-400: #e893b4;
+  --color-blush-500: #d68aa8;
+  --color-blush-600: #b9789a;
+  --color-blush-700: #8f5f78;
+  --color-mist: #e6dce2;
+  --color-muted: #9a8f96;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-rise: rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pop: pop 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-10px); }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes pop {
+    from { opacity: 0; transform: scale(0.96) translateY(4px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+  }
+}
+
+html, body {
+  background: var(--color-ink-950);
+  color: var(--color-mist);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-blush-300) 35%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-600) transparent;
+}
+
+.bg-grid {
+  background-image:
+    linear-gradient(to right, rgb(248 200 220 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(248 200 220 / 0.05) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.glow-text {
+  text-shadow: 0 0 28px rgb(244 167 192 / 0.45);
+}
+
+.typing-dot {
+  animation: typing 1.2s infinite ease-in-out;
+}
+.typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing {
+  0%, 60%, 100% { opacity: 0.25; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
