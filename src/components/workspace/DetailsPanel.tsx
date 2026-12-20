@@ -31,8 +31,21 @@ export default function DetailsPanel({ channel, me, profiles, online, isMember, 
   }, [sb, channel.id]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    // Initial member load. State is set in the promise callback (not synchronously in the
+    // effect), and a stale response is ignored if the channel changes mid-request.
+    let cancelled = false;
+    sb.from("channel_members")
+      .select("user_id")
+      .eq("channel_id", channel.id)
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) setError(error.message);
+        else setMembers((data ?? []).map((r) => r.user_id as string));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sb, channel.id]);
 
   async function saveDesc() {
     const { error } = await sb.from("channels").update({ description: desc.trim() }).eq("id", channel.id);
