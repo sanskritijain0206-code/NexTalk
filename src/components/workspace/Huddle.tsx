@@ -284,7 +284,12 @@ function Control({ on, onClick, label, children }: { on: boolean; onClick: () =>
 }
 
 function Captions({ engine, profiles }: { engine: HuddleEngine; profiles: Record<string, Profile> }) {
-  const now = Date.now();
+  // Keep "now" in state and tick it, so render stays pure and old captions still fade out.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
   const lines = [...engine.live.entries()].filter(([, c]) => now - c.at < 6000).sort((a, b) => a[1].at - b[1].at).slice(-3);
   if (!lines.length) return null;
   return (
